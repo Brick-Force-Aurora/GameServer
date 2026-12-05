@@ -6,6 +6,7 @@ import de.brickforceaurora.server.match.game.GameModeManager;
 import de.brickforceaurora.server.match.game.TeamGameMode;
 import de.brickforceaurora.server.match.room.Room;
 import de.brickforceaurora.server.match.room.RoomManager;
+import de.brickforceaurora.server.match.util.NameGenerator;
 import de.brickforceaurora.server.net.tcp.BFClient;
 import de.brickforceaurora.server.net.tcp.INetListener;
 import de.brickforceaurora.server.net.tcp.NetContext;
@@ -78,11 +79,15 @@ public class RoomListener_ implements INetListener {
         roomManager.createRoom(context.client(), newRoom -> {
             newRoom.mode(mode);
             newRoom.status(RoomStatus.WAITING);
-            newRoom.title(context.packet().title());
+            String title = context.packet().title().trim();
+            if (title.startsWith("[") && title.endsWith("]")) {
+                title = NameGenerator.newName(" ");
+            }
+            newRoom.title(title);
             newRoom.maxPlayers(context.packet().maxPlayers());
             newRoom.masterId(context.client().id());
             final String password = context.packet().password();
-            newRoom.password(password == null || password.isEmpty() ? null : password);
+            newRoom.password(password == null || password.isBlank() ? null : password.trim());
             mode.handleRoomCreation(newRoom, context);
         });
     }

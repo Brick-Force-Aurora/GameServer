@@ -16,6 +16,7 @@ import de.brickforceaurora.server.match.game.GameModeManager;
 import de.brickforceaurora.server.match.room.RoomManager;
 import de.brickforceaurora.server.match.room.RoomPeers;
 import de.brickforceaurora.server.match.user.ClaimPasswordLoginHandler;
+import de.brickforceaurora.server.match.util.NameGenerator;
 import de.brickforceaurora.server.net.tcp.BrickForceServer;
 import de.brickforceaurora.server.net.tcp.login.ILoginHandler;
 import me.lauriichan.snowframe.ConfigModule;
@@ -67,6 +68,7 @@ public final class MatchServerApp extends ServerApp<MatchServerApp> {
     @Override
     public void registerLifecycle(final Lifecycle<MatchServerApp> lifecycle) {
         super.registerLifecycle(lifecycle);
+        NameGenerator.init(lifecycle.snowFrame());
         lifecycle.startupChain().register("load", Stage.PRE, frame -> {
             frame.resourceManager().register("config", Paths.get("config"));
             frame.resourceManager().register("data", Paths.get("data"));
