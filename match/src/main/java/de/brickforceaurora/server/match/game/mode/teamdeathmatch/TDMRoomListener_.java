@@ -2,6 +2,7 @@ package de.brickforceaurora.server.match.game.mode.teamdeathmatch;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import de.brickforceaurora.server.database.model.UserProfile;
 import de.brickforceaurora.server.match.game.GameTarget;
@@ -12,6 +13,7 @@ import de.brickforceaurora.server.match.listener.ClientListener;
 import de.brickforceaurora.server.match.room.Room;
 import de.brickforceaurora.server.net.tcp.BFClient;
 import de.brickforceaurora.server.net.tcp.NetContext;
+import de.brickforceaurora.server.net.tcp.NetManager;
 import de.brickforceaurora.server.net.tcp.PacketHandler;
 import de.brickforceaurora.server.net.tcp.protocol.IClientboundPacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundAssistCountPacket;
@@ -70,6 +72,8 @@ import me.lauriichan.snowframe.extension.Extension;
 public class TDMRoomListener_ implements IGameNetListener<TDMData> {
 
     private static final String ATTR_BREAK_INTO = "MatchBreakInto";
+    // The clients ask for 5 seconds when the master presses start
+    private static final int COUNTDOWN_SECONDS = 5;
 
     private final TeamDeathMatchMode mode;
 
@@ -94,15 +98,57 @@ public class TDMRoomListener_ implements IGameNetListener<TDMData> {
             return;
         }
         final int remain = context.packet().remain();
-        if (remain >= 0 && !foeReady(room, client)) {
+        if (remain < 0) {
+            data.endCountdown();
+            room.broadcast(new ClientboundStartingPacket().remain(-1));
+            return;
+        }
+        if (remain < COUNTDOWN_SECONDS || data.countingDown()) {
+            return;
+        }
+        if (!foeReady(room, client)) {
             client.send(new ClientboundStartPacket().result(-9));
             return;
         }
-        if (remain != 0) {
-            // Countdown tick or cancel (negative)
-            room.broadcast(new ClientboundStartingPacket().remain(remain < 0 ? -1 : remain));
+        if (room.clients().size() <= 1) {
+            // Nobody to wait for, so there is no countdown
+            startMatch(context.manager(), room, data, client, false);
             return;
         }
+        final int countdown = data.beginCountdown();
+        if (countdown >= 0) {
+            countDown(context.manager(), room, data, client.id(), COUNTDOWN_SECONDS, countdown);
+        }
+    }
+
+    private void countDown(final NetManager<?> manager, final Room room, final TDMData data, final int masterId, final int remain,
+        final int countdown) {
+        if (!data.countdownRunning(countdown)) {
+            return;
+        }
+        final BFClient master = room.clientById(masterId);
+        // The room can change while the countdown runs
+        if (master == null || room.status() != RoomStatus.WAITING || room.masterId() != masterId || room.clients().size() <= 1) {
+            data.endCountdown();
+            room.broadcast(new ClientboundStartingPacket().remain(-1));
+            return;
+        }
+        if (!foeReady(room, master)) {
+            data.endCountdown();
+            room.broadcast(new ClientboundStartingPacket().remain(-1));
+            master.send(new ClientboundStartPacket().result(-9));
+            return;
+        }
+        if (remain == 0) {
+            data.endCountdown();
+            startMatch(manager, room, data, master, true);
+            return;
+        }
+        room.broadcast(new ClientboundStartingPacket().remain(remain));
+        manager.schedule(() -> countDown(manager, room, data, masterId, remain - 1, countdown), 1, TimeUnit.SECONDS);
+    }
+
+    private void startMatch(final NetManager<?> manager, final Room room, final TDMData data, final BFClient master, final boolean announce) {
         // The master and everybody who is ready play, the others stay in the room
         final List<BFClient> players = new ArrayList<>();
         for (final BFClient member : room.clients().toArray(new BFClient[0])) {
@@ -115,7 +161,10 @@ public class TDMRoomListener_ implements IGameNetListener<TDMData> {
         }
         room.status(RoomStatus.PENDING);
         for (final BFClient player : players) {
-            player.send(new ClientboundStartingPacket().remain(0), new ClientboundStartPacket().result(0));
+            if (announce) {
+                player.send(new ClientboundStartingPacket().remain(0));
+            }
+            player.send(new ClientboundStartPacket().result(0));
         }
         // Everyone waits for each other
         data.resetMatch();
@@ -125,9 +174,9 @@ public class TDMRoomListener_ implements IGameNetListener<TDMData> {
             room.broadcast(new ClientboundLoadStartPacket().clientId(player.id()));
             player.send(new ClientboundRespawnTicketPacket().ticket(data.nextTicket(slotOf(player))));
         }
-        context.manager().broadcast(new ClientboundUpdateRoomPacket().roomInfo(room));
-        context.manager().logger().info("Room {0} ({1}) of {2} started with {3} of {4} player(s)", room.id(), room.title(), client,
-            players.size(), room.players());
+        manager.broadcast(new ClientboundUpdateRoomPacket().roomInfo(room));
+        manager.logger().info("Room {0} ({1}) of {2} started with {3} of {4} player(s)", room.id(), room.title(), master, players.size(),
+            room.players());
     }
 
     // Without enemies the master can start alone, but if there are enemies at least one of them has to be ready

@@ -32,6 +32,8 @@ import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.Clientbo
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundRoomConfigPacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundSlotInfoPacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundSlotLockPacket;
+import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundSetStatusPacket;
+import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundStartingPacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundTeamChangeFailPacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundTeamChangePacket;
 import de.brickforceaurora.server.net.tcp.protocol.clientbound.original.ClientboundTeamMatchEndPacket;
@@ -193,6 +195,10 @@ public class TeamDeathMatchMode extends TeamGameMode<TDMData> {
         for (final int train : data.releaseTrains(client.id())) {
             room.broadcast(new ClientboundEmptyTrainPacket().train(train));
         }
+        if (room.status() == RoomStatus.PENDING || room.status() == RoomStatus.PLAYING) {
+            abortEmptyMatch(room, data);
+            return;
+        }
         if (room.status() != RoomStatus.MATCH_END) {
             return;
         }
@@ -200,6 +206,23 @@ public class TeamDeathMatchMode extends TeamGameMode<TDMData> {
         if (data.resultDone(client.id())) {
             resultsConfirmed(room);
         }
+    }
+
+    private void abortEmptyMatch(final Room room, final TDMData data) {
+        for (final BFClient member : room.clients().toArray(new BFClient[0])) {
+            final ClientStatus status = member.attr(Room.ATTR_STATUS, ClientStatus.class);
+            // Somebody who played and came back to the room is not in the match anymore
+            if (status == ClientStatus.LOADING || status == ClientStatus.P2PING || status == ClientStatus.PLAYING) {
+                return;
+            }
+        }
+        data.finishMatch();
+        room.status(RoomStatus.WAITING);
+        for (final BFClient member : room.clients().toArray(new BFClient[0])) {
+            member.attrSet(Room.ATTR_STATUS, ClientStatus.WAITING);
+            room.broadcast(new ClientboundSetStatusPacket().clientId(member.id()).status(ClientStatus.WAITING));
+        }
+        roomManager.updateRoom(room);
     }
 
     @Override
@@ -214,6 +237,11 @@ public class TeamDeathMatchMode extends TeamGameMode<TDMData> {
         if (room.status() == RoomStatus.PENDING) {
             room.status(RoomStatus.PLAYING);
             roomManager.updateRoom(room);
+        }
+        if (room.status() == RoomStatus.WAITING) {
+            // The countdown belongs to the old master and a client that still counts would keep sending ticks as the new one
+            data.endCountdown();
+            room.broadcast(new ClientboundStartingPacket().remain(-1));
         }
     }
 

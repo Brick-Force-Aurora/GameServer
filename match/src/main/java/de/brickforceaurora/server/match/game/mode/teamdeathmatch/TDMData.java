@@ -14,6 +14,9 @@ public class TDMData extends TeamGameData {
     private boolean wanted;
     private boolean drop;
 
+    private boolean counting;
+    private int countdownId;
+
     @Override
     public int mapId() {
         return mapId;
@@ -112,5 +115,26 @@ public class TDMData extends TeamGameData {
     public TDMData drop(final boolean drop) {
         this.drop = drop;
         return this;
+    }
+
+    public synchronized boolean countingDown() {
+        return counting;
+    }
+    
+    public synchronized int beginCountdown() {
+        if (counting) {
+            return -1;
+        }
+        counting = true;
+        return ++countdownId;
+    }
+
+    public synchronized boolean countdownRunning(final int id) {
+        return counting && countdownId == id;
+    }
+
+    public synchronized void endCountdown() {
+        counting = false;
+        countdownId++;
     }
 }
